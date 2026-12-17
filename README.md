@@ -49,6 +49,9 @@ docker run -d --name homepage -p 8052:80 -v /path/on/your/host/homepage-data:/da
 
 The container runs nginx (static files served directly) with PHP-FPM and OPcache.
 
+The files of `/data` belong to `www-data` (PHP) and to the group `PGID` (default `100`, "everyone" on QNAP),
+which can write them: you can edit them from the NAS. Set `-e PGID=...` for another group.
+
 At startup, the container creates what is missing in `/data`, runs the migrations, caches the settings, routes and views
 (restart it after changing `/data/.env`), then starts PHP-FPM and nginx.
 

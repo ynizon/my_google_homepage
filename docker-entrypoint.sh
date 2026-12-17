@@ -49,6 +49,12 @@ php artisan optimize
 
 # PHP-FPM runs as www-data: the data and the caches must be its own
 # (only the files which are not yet: the pictures are many)
-find "$DATA" bootstrap/cache ! -user www-data -exec chown -h www-data:www-data {} +
+find "$DATA" bootstrap/cache ! -user www-data -exec chown -h www-data {} +
+
+# The users of the NAS edit /data too (shared folder): its files belong to their group, which can write
+# (PGID: 100 = "everyone" on QNAP; PHP creates its files group-writable, see docker/start.sh)
+PGID="${PGID:-100}"
+find "$DATA" ! -group "$PGID" -exec chgrp -h "$PGID" {} +
+php /usr/local/bin/docker-permissions.php "$DATA"
 
 exec "$@"

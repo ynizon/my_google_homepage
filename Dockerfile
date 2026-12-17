@@ -33,6 +33,7 @@ RUN ln -sf /usr/share/zoneinfo/Europe/Paris /etc/localtime && echo "Europe/Paris
 # Link the application to /data (.env, database, pictures, Google keys, logs) and migrate, at startup
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY docker/start.sh /usr/local/bin/docker-start.sh
+COPY docker/permissions.php /usr/local/bin/docker-permissions.php
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/docker-start.sh
 
 # The only folder to share: everything that must be kept
