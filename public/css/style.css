@@ -663,6 +663,8 @@ a.gmail{
 }
 .no-bullet{
     list-style: none;
+	font-size:1.4em;
+	line-height: 34px;
 }
 .alarm-row{
     cursor: pointer;
@@ -682,9 +684,6 @@ a.gmail{
     color:#0958a7;
 }
 .container {width:100%;}
-.no-bullet{
-    font-size:1em;
-}
 
 @media screen and (max-width: 1024px) {
 	.mdl-layout__header {

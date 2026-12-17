@@ -1,6 +1,6 @@
 
 <ul class="no-bullet">
-    <li>
+    <li>	
         <div>
             <button type="button" class="btn btn-primary" data-toggle="modal" data-target="#addModal" id="openAlarm">
                 Ajouter une alarme
@@ -67,7 +67,7 @@
                 day7: {{$alarm->day7}},
                 hour: {{$alarm->hour}},
                 minute: {{$alarm->minute}},
-                sound: '{{$alarm->sound}}'
+                sound: {{ Js::from($alarm->sound) }}
             });
         @endif
     @endforeach

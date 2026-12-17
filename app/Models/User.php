@@ -20,6 +20,7 @@ class User extends Authenticatable
     protected $fillable = [
         'name',
         'email',
+        'album_id',
         'password',
         'provider_name',
         'google_access_token_json',

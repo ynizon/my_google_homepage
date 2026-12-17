@@ -40,7 +40,7 @@
                 <div class="mdl-layout-spacer"></div>
                 <nav class="mdl-navigation mdl-layout--large-screen-only">
                     @auth()
-                        <form method="POST" action="/removeAll">
+                        <form method="POST" action="/removeAll" onsubmit="return clearOfflineCache(this)">
                             @csrf
                             <button type="submit" class="mdl-button mdl-button--primary mdl-button--raised">Logout</button>
                         </form>
@@ -48,6 +48,10 @@
                 </nav>
             </div>
         </header>
+
+        <div id="offline-banner" style="display:none;background:#ffb300;color:#000;text-align:center;padding:6px;font-family:sans-serif">
+            Site indisponible : affichage des dernières infos enregistrées le {{ now('Europe/Paris')->format('d/m/Y à H:i') }}
+        </div>
 
         <main class="mdl-layout__content">
             @yield('content')
@@ -64,5 +68,24 @@
             &nbsp;<a href='/tos.php'>Conditions de service</a>
         </footer>
     </div>
+    <script>
+        // Copie hors ligne de la page (voir public/sw.js)
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js');
+        }
+        // Si le serveur ne repond pas, la page vient du cache : on le signale
+        fetch('/ping?' + Date.now(), {cache: 'no-store'})
+            .then(function (r) { if (!r.ok) { throw new Error(r.status); } })
+            .catch(function () { document.getElementById('offline-banner').style.display = 'block'; });
+
+        // A la deconnexion, on efface la copie hors ligne
+        function clearOfflineCache(form) {
+            if (!window.caches) { return true; }
+            caches.keys()
+                .then(function (keys) { return Promise.all(keys.map(function (k) { return caches.delete(k); })); })
+                .finally(function () { form.submit(); });
+            return false;
+        }
+    </script>
 </body>
 </html>

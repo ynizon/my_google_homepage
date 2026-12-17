@@ -12,7 +12,7 @@
             <div>
                 <div style="@if (count($events)>0) float:left;width:50%;text-align:center; @endif">
                     @if (!empty($photo))
-                        <a href='https://photos.google.com/search/{{$photo['filename']}}'><img class='myimg' src='/picture?filename={{ $photo['filename'] }}'></a>
+                        <img class='myimg' src='/picture?filename={{ urlencode($photo['filename']) }}'>
                     @endif
                 </div>
                 <div style="@if (count($events)>0) float:left;width:50%; @endif">
@@ -23,6 +23,7 @@
                         @foreach ($events as $event)
                             <li style="text-align: left;{{ $event["css"] }}">
                                 {{ $event["day"] }} {{ $event["date"] }} {{ $event["hour"] }} - {{ $event["summary"] }} {{ $event["frequency"] }}
+                                @if (!empty($event["link"]))<a href="{{ $event["link"]["url"] }}">{{ $event["link"]["label"] }}</a>@endif
                             </li>
                         @endforeach
                     </ul>
@@ -55,7 +56,6 @@
             </div>
             <script>
                 document.getElementById("q").focus();
-                var refreshing = false;
 
                 fetch('/refreshEmails', {})
                     .then(response => response.text())
@@ -63,19 +63,6 @@
                         eval(body);
                 });
 
-                window.setInterval(function() {
-                    document.getElementById('refresh_pictures').innerText = '';
-                    if (document.getElementById('refresh_error').innerText === '' && !refreshing) {
-                        document.getElementById('refresh_error').innerText = '';
-                        refreshing = true;
-                        fetch('/refresh', {})
-                            .then(response => response.text())
-                            .then(body => {
-                                refreshing = false;
-                                eval(body);
-                        });
-                    }
-                }, 5000);
 
             </script>
         </div>

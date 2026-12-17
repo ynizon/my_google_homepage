@@ -5,6 +5,10 @@ use Illuminate\Http\Request;
 
 define('LARAVEL_START', microtime(true));
 
+// PHP 8.6 : Laravel/Composer appellent encore des fonctions depreciees (spl_object_hash...).
+// On les masque au demarrage ; ensuite Laravel les envoie dans le log au lieu de les afficher.
+error_reporting(E_ALL & ~E_DEPRECATED);
+
 /*
 |--------------------------------------------------------------------------
 | Check If The Application Is Under Maintenance

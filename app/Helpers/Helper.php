@@ -8,18 +8,13 @@ use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Foundation\Validation\ValidatesRequests;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller as BaseController;
-use Google\ApiCore\ApiException;
-use Google\ApiCore\ValidationException;
 use Google\Auth\OAuth2;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Session;
 use Spatie\GoogleCalendar\Event;
 
-use Google\Auth\Credentials\UserRefreshCredentials;
-use Google\Photos\Library\V1\PhotosLibraryClient;
-use Google\Photos\Library\V1\PhotosLibraryResourceFactory;
 use Illuminate\Support\Facades\Cookie;
-
+use Google_Service_Calendar;
 class Helper
 {
     public const CLIENT_SECRET = 'app/google-calendar/client_secret.json';
@@ -47,41 +42,35 @@ class Helper
         $this->removePictures($userId);
         $cacheFilename = $this->getCacheDirFilename($userId);
         if (file_exists($cacheFilename)) {
-            unlink($cacheFilename);
+            //unlink($cacheFilename);
         }
     }
 
     public function removePictures($userId){
         $dirPictures = $this->getUserDir($userId);
-        if (file_exists($dirPictures)) {
+        /*if (file_exists($dirPictures)) {
             array_map('unlink', glob("$dirPictures/*.*"));
             rmdir($dirPictures);
-        }
+        }*/
     }
 
+    public const PICTURE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+
     public function refreshInfos($userId) {
-        $now = date("Y-m-d");
         $cacheFilename = $this->getCacheDirFilename($userId);
-        $expired = false;
-        if (file_exists($cacheFilename)) {
-            $json = json_decode(file_get_contents($cacheFilename), true);
-            //Rafraichit les photos chaque mois (necessite reconnexion)
-            if (date('Y-m-d', strtotime($json["date"] . ' + 30 days')) < date('Y-m-d')){
-                $expired = true;
-                $this->removePictures($userId);
+        $events = $this->getEvents($userId);
 
-                //return redirect("/connect.php");
-            }
+        // Google indisponible : on garde les derniers evenements enregistres, avec le message d'erreur en plus
+        $errors = array_filter($events, fn ($e) => !empty($e['error']));
+        if (count($errors) > 0 && file_exists($cacheFilename)) {
+            $old = json_decode(file_get_contents($cacheFilename), true);
+            $lastEvents = array_filter($old['events'] ?? [], fn ($e) => empty($e['error']));
+            $events = array_merge(array_values($lastEvents), array_values($errors));
+            $this->sortEvents($events);
         }
 
-        if ($expired or !file_exists($cacheFilename)) {
-            // Set up the Photos Library Client that interacts with the API
-            $pictures = $this->getPictures();
-            $events = $this->getEvents();
-            $albums = $this->getAlbums();
-            $json = ["pictures_cache"=> [], "pictures" => $pictures, "events" => $events, "albums" => $albums, "date"=>$now];
-            file_put_contents($cacheFilename, json_encode($json));
-        }
+        $json = ["events" => $events, "albums" => $this->getAlbums($userId), "date" => date("Y-m-d")];
+        file_put_contents($cacheFilename, json_encode($json));
     }
 
     public function countUnreadEmails($userId) {
@@ -98,46 +87,48 @@ class Helper
         return $nb;
     }
 
-    public function getAlbums() {
-        $user = $this->getTheUser();
+    /**
+     * Les albums sont les sous-dossiers du dossier photos de l'utilisateur.
+     */
+    public function getAlbums($userId) {
         $albums = [];
-        try {
-            $photosLibraryClient = $this->getPhotoLibraryClient($user->id);
-            $albumsPhotos = $photosLibraryClient->listAlbums();
-
-            foreach ($albumsPhotos as $album) {
-                $albums[$album->getId()] = $album->getTitle();
-            }
-        }catch (\Exception $e){
-            //Do nothing
+        foreach (glob($this->getUserDir($userId) . '/*', GLOB_ONLYDIR) as $dir) {
+            $albums[basename($dir)] = basename($dir);
         }
+        ksort($albums, SORT_NATURAL | SORT_FLAG_CASE);
         return $albums;
     }
 
-    public function getPictures() {
-        $user = $this->getTheUser();
-        $pictures = [];
-        try {
-            $photosLibraryClient = $this->getPhotoLibraryClient($user->id);
+    /**
+     * Liste les photos du dossier local de l'utilisateur (ou d'un album = sous-dossier),
+     * en chemins relatifs a ce dossier.
+     */
+    public function getPictures($userId, $albumId = null) {
+        $baseDir = $this->getUserDir($userId);
+        $dir = $baseDir;
+        if (!empty($albumId) && $albumId !== '-') {
+            $albumDir = $baseDir . '/' . basename($albumId);
+            if (is_dir($albumDir)) {
+                $dir = $albumDir;
+            }
+        }
 
-            $albumIdSelected = $user->album_id;
-            if (empty($albumIdSelected)) {
-                $response = $photosLibraryClient->searchMediaItems();
-            } else {
-                $response = $photosLibraryClient->searchMediaItems(['albumId' => $albumIdSelected]);
+        $pictures = [];
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS)
+        );
+        foreach ($iterator as $file) {
+            // Ignore les fichiers vides laisses par les anciens telechargements Google Photos rates
+            if ($file->isFile() && $file->getSize() > 1024
+                && in_array(strtolower($file->getExtension()), self::PICTURE_EXTENSIONS)) {
+                $pictures[] = str_replace('\\', '/', substr($file->getPathname(), strlen($baseDir) + 1));
             }
-            foreach ($response->iterateAllElements() as $picture) {
-                $pictures[] = ["id" => $picture->getId()];
-            }
-        }catch (\Exception $e){
-            //Do nothing
         }
         return $pictures;
     }
 
     public function readInfos($userId) {
         $now = date("Y-m-d");
-        $photosLibraryClient = $this->getPhotoLibraryClient($userId);
         $cacheFilename = $this->getCacheDirFilename($userId);
         $json = json_decode(file_get_contents($cacheFilename), true);
         $albums = $json["albums"];
@@ -161,32 +152,9 @@ class Helper
             }
         }
 
-        $listCache = $json["pictures_cache"];
-        if (count($listCache)>0) {
-            shuffle($listCache);
-            $photo = ['filename' => $listCache[0]];
-        } else {
-            $listPhotos = $json["pictures"];
-            shuffle($listPhotos);
-            $dirPictures = $this->getUserDir($userId);
-
-            //Prend la 1er photo
-            $filename = "";
-            if (count($listPhotos) > 0) {
-                try {
-                    //Les urls ne durent que 60 minutes, donc il faut les recalculer
-                    $mediaItem = $photosLibraryClient->getMediaItem($listPhotos[0]["id"]);
-                    $urlPhoto = $mediaItem->getBaseUrl() . "=w500-h400";
-                    $filename = $mediaItem->getFilename();
-                    file_put_contents($dirPictures . "/" . $filename, file_get_contents($urlPhoto));
-                } catch (\Exception $e) {
-                    //Do nothing
-                    //Cant get picture URL
-                    //echo $e->getMessage();
-                }
-            }
-            $photo = ['filename' => $filename];
-        }
+        $user = User::find($userId);
+        $pictures = $this->getPictures($userId, $user ? $user->album_id : null);
+        $photo = ['filename' => count($pictures) > 0 ? $pictures[array_rand($pictures)] : ''];
 
         return ["albums" => $albums,"events" => $events,"photo" => $photo];
     }
@@ -197,183 +165,139 @@ class Helper
         return User::where("email",$authEmail)->where("password",$authPassword)->first();
     }
 
-    public function downloadMedia($userId, $json, $cacheFilename) {
-        $dirPictures = $this->getUserDir($userId);
-        if (!file_exists($dirPictures)) {
-            mkdir($dirPictures);
-        }
-
-        $error = '';
-        $downloadMax = 5;
-        $download = 0;
-        $listPhotos = $json['pictures'];
-        try {
-            $photosLibraryClient = $this->getPhotoLibraryClient($userId);
-            if (count($listPhotos) > 0) {
-                foreach ($listPhotos as $photo) {
-                    if ($download < $downloadMax) {
-                        $mediaItem = $photosLibraryClient->getMediaItem($photo["id"]);
-                        $urlPhoto = $mediaItem->getBaseUrl() . "=w500-h400";
-                        $filename = $mediaItem->getFilename();
-                        if (stripos($filename, ".mp4") === false) {
-                            if (!file_exists($dirPictures . "/" . $filename)) {
-                                file_put_contents($dirPictures . "/" . $filename, file_get_contents($urlPhoto));
-                                $download++;
-                            }
-                        }
-                    }
-                }
-            }
-        }catch(\Exception $e) {
-            $error = $e->getMessage();
-        }
-
-        $nbFiles = 0;
-        $files = scandir($dirPictures);
-        foreach ($files as $filename) {
-            if ($filename != "." && $filename != "..") {
-                $json["pictures_cache"][] = $filename;
-                $nbFiles++;
-            }
-        }
-
-        file_put_contents($cacheFilename, json_encode($json));
-        return ['error'=>$error, 'nbFiles' =>$nbFiles, 'listPhotos'=>$listPhotos];
-    }
-
-    public function getEvents() {
+    public function getEvents($userId) {
         //Liste des evenements
-        $user = $this->getTheUser();
+        $user = User::find($userId);
         $events = [];
         try {
-            $eventsTmp = Event::get(null, null, [], $user->email);
+			$client = $this->getUserClient($userId);
+			$calendar = new Google_Service_Calendar($client);
+			$calendars = $calendar->calendarList->listCalendarList();
+        }catch(\Exception $e){
+            // Jeton Google expire / revoque : il faut refaire la connexion Google
+            report($e);
+            $events[] = ["error"=>true,"frequency"=>"","day"=>"","css"=>"color:red;","date"=>date("Y-m-d"),"hour"=>"23:59",
+                "summary"=>"Connexion Google expirée pour ".$user->email." :", "link"=>["url"=>"/goGoogle","label"=>"se reconnecter"]];
+            return $events;
+        }
+        try {
+			
+			foreach ($calendars as $calendar){
+				$eventsTmp = Event::get(null, null, [], $calendar->getId());
+				foreach ($eventsTmp as $item) {
+					if (!empty($item->__get("summary"))) {
+						$reccurence = '';//$item->getRecurrence();
+						$hour = '';
+						if ($item->getSortDate() !== null) {
+							$date = substr($item->getSortDate(), 0, 10);
+							$hour = substr($item->getSortDate(), 11, 5);
+						} else {
+							$date = $item->getSortDate();
+						}
 
-            foreach ($eventsTmp as $item) {
-                if (!empty($item->__get("summary"))) {
-                    $reccurence = '';//$item->getRecurrence();
-                    $hour = '';
-                    if ($item->getSortDate() !== null) {
-                        $date = substr($item->getSortDate(), 0, 10);
-                        $hour = substr($item->getSortDate(), 11, 5);
-                    } else {
-                        $date = $item->getSortDate();
-                    }
+						$events[] = ["date" => $date, "hour" => $hour, "frequency" => $reccurence,
+							"summary" => $item->__get("summary") . " (".$calendar->getSummary().")", "css" => ""];
 
-                    $events[] = ["date" => $date, "hour" => $hour, "frequency" => $reccurence,
-                        "summary" => $item->__get("summary"), "css" => ""];
+						/*
+						if (isset($item["recurrence"])) {
+							$reccurence = " (RECURRENT)";
+							$dateMin = $date;
+							$dateRecurence = '';
+							if (stripos($item["recurrence"][0], "WEEKLY") !== false) {
+								while ($dateMin <= $futur) {
+									$dateMin = date('Y-m-d', strtotime($dateMin . ' + 7 days'));
+									if ($dateRecurence == '' && $dateMin >= $now) {
+										$dateRecurence = $dateMin;
+										$date = $dateRecurence;
+									}
+								}
+							}
+							if (stripos($item["recurrence"][0], "MONTHLY") !== false) {
+								while ($dateMin <= $futur) {
+									$dateMin = date('Y-m-d', strtotime($dateMin . ' + 1 month'));
+									if ($dateRecurence == '' && $dateMin >= $now) {
+										$dateRecurence = $dateMin;
+										$date = $dateRecurence;
+									}
+								}
+							}
+							if (stripos($item["recurrence"][0], "YEARLY") !== false) {
+								while ($dateMin < $futur) {
+									$dateMin = date('Y-m-d', strtotime($dateMin . ' + 1 year'));
+									if ($dateRecurence == '' && $dateMin >= $now) {
+										$dateRecurence = $dateMin;
+										$date = $dateRecurence;
+									}
+								}
+							}
+						}
+						$events[] = $date . $hour . $reccurence . " - " . $item->__get("summary");
+						*/
 
-                    /*
-                    if (isset($item["recurrence"])) {
-                        $reccurence = " (RECURRENT)";
-                        $dateMin = $date;
-                        $dateRecurence = '';
-                        if (stripos($item["recurrence"][0], "WEEKLY") !== false) {
-                            while ($dateMin <= $futur) {
-                                $dateMin = date('Y-m-d', strtotime($dateMin . ' + 7 days'));
-                                if ($dateRecurence == '' && $dateMin >= $now) {
-                                    $dateRecurence = $dateMin;
-                                    $date = $dateRecurence;
-                                }
-                            }
-                        }
-                        if (stripos($item["recurrence"][0], "MONTHLY") !== false) {
-                            while ($dateMin <= $futur) {
-                                $dateMin = date('Y-m-d', strtotime($dateMin . ' + 1 month'));
-                                if ($dateRecurence == '' && $dateMin >= $now) {
-                                    $dateRecurence = $dateMin;
-                                    $date = $dateRecurence;
-                                }
-                            }
-                        }
-                        if (stripos($item["recurrence"][0], "YEARLY") !== false) {
-                            while ($dateMin < $futur) {
-                                $dateMin = date('Y-m-d', strtotime($dateMin . ' + 1 year'));
-                                if ($dateRecurence == '' && $dateMin >= $now) {
-                                    $dateRecurence = $dateMin;
-                                    $date = $dateRecurence;
-                                }
-                            }
-                        }
-                    }
-                    $events[] = $date . $hour . $reccurence . " - " . $item->__get("summary");
-                    */
+					}
+				}
 
-                }
-            }
+				$eventsTmp = $events;
+				$events = [];
+				foreach ($eventsTmp as $event) {
+					$date = $event["date"];
+					$tabDate = explode('-', $date);
+					if (count($tabDate) > 2) {
+						$timestamp = mktime(0, 0, 0, $tabDate[1], $tabDate[2], $tabDate[0]);
+						$jour = date('D', $timestamp);
+						switch ($jour) {
+							case 'Mon':
+								$jour = 'Lundi';
+								break;
+							case 'Tue':
+								$jour = 'Mardi';
+								break;
+							case 'Wed':
+								$jour = 'Mercredi';
+								break;
+							case 'Thu':
+								$jour = 'Jeudi';
+								break;
+							case 'Fri':
+								$jour = 'Vendredi';
+								break;
+							case 'Sat':
+								$jour = 'Samedi';
+								break;
+							case 'Sun':
+								$jour = 'Dimanche';
+								break;
+						}
 
-            $eventsTmp = $events;
-            $events = [];
-            foreach ($eventsTmp as $event) {
-                $date = $event["date"];
-                $tabDate = explode('-', $date);
-                if (count($tabDate) > 2) {
-                    $timestamp = mktime(0, 0, 0, $tabDate[1], $tabDate[2], $tabDate[0]);
-                    $jour = date('D', $timestamp);
-                    switch ($jour) {
-                        case 'Mon':
-                            $jour = 'Lundi';
-                            break;
-                        case 'Tue':
-                            $jour = 'Mardi';
-                            break;
-                        case 'Wed':
-                            $jour = 'Mercredi';
-                            break;
-                        case 'Thu':
-                            $jour = 'Jeudi';
-                            break;
-                        case 'Fri':
-                            $jour = 'Vendredi';
-                            break;
-                        case 'Sat':
-                            $jour = 'Samedi';
-                            break;
-                        case 'Sun':
-                            $jour = 'Dimanche';
-                            break;
-                    }
+						$event["day"] = $jour;
 
-                    $event["day"] = $jour;
-
-                    $events[] = $event;
-                }
+						$events[] = $event;
+					}
+				}
             }
         }catch(\Exception $e){
-            $events[] = ["frequency"=>"","day"=>"","css"=>"","date"=>date("Y-m-d"),"hour"=>"23:59","summary"=>"Le calendrier de ".$user->email." email n'a pas autorisé l'accès à homepage-v2@chrome-frame-692.iam.gserviceaccount.com"];
+            report($e);
+            $events[] = ["error"=>true,"frequency"=>"","day"=>"","css"=>"","date"=>date("Y-m-d"),"hour"=>"23:59","summary"=>"Le calendrier de ".$user->email." email n'a pas autorisé l'accès à homepage-v2@chrome-frame-692.iam.gserviceaccount.com"];
         }
-
+		
+		
+		$this->sortEvents($events);
         return $events;
     }
 
-    public function getPhotoLibraryClient($userId)
-    {
-        $user = User::find($userId);
-        if ($user) {
-            $clientSecretJson = json_decode(
-                file_get_contents(storage_path(self::CLIENT_SECRET)),
-                true
-            )['web'];
-
-            $clientId = $clientSecretJson['client_id'];
-            $clientSecret = $clientSecretJson['client_secret'];
-
-            $scopes = ['https://www.googleapis.com/auth/photoslibrary.readonly',
-                'https://www.googleapis.com/auth/calendar.readonly',
-                'https://www.googleapis.com/auth/userinfo.email',
-            ];
-
-            $token = json_decode($user->google_access_token_json, true);
-            $refresh_token = isset($token["refresh_token"]) ? $token["refresh_token"] : $token["access_token"];
-            $authCredentials = new UserRefreshCredentials(
-                $scopes,
-                [
-                    'client_id' => $clientId,
-                    'client_secret' => $clientSecret,
-                    'refresh_token' => $refresh_token
-                ]
-            );
-            return new PhotosLibraryClient(['credentials' => $authCredentials]);
-        }
+	public function sortEvents(array &$events) {
+        // Utilisation d'une fonction anonyme (Closure)
+        usort($events, function($a, $b) {
+            // 1. Comparaison par 'date'
+            $date_comparison = strcmp($a['date'], $b['date']);
+            
+            if ($date_comparison !== 0) {
+                return $date_comparison;
+            }
+            
+            // 2. Si les dates sont identiques, comparaison par 'hour'
+            return strcmp($a['hour'], $b['hour']);
+        });
     }
 
     public function getUserClient($userId){
@@ -396,8 +320,14 @@ class Helper
              * Handle refresh
              */
             if ($client->isAccessTokenExpired()) {
+                if (empty($client->getRefreshToken())) {
+                    throw new \RuntimeException("Jeton Google expiré sans refresh_token : reconnexion nécessaire");
+                }
                 // fetch new access token
-                $client->fetchAccessTokenWithRefreshToken($client->getRefreshToken());
+                $newToken = $client->fetchAccessTokenWithRefreshToken($client->getRefreshToken());
+                if (isset($newToken['error'])) {
+                    throw new \RuntimeException("Renouvellement du jeton Google refusé : ".$newToken['error']);
+                }
                 $client->setAccessToken($client->getAccessToken());
 
                 // save new access token
@@ -438,7 +368,6 @@ class Helper
                 \Google\Service\Oauth2::OPENID,
                 \Google\Service\Gmail::GMAIL_READONLY,
                 'https://www.googleapis.com/auth/calendar.readonly',
-                'https://www.googleapis.com/auth/photoslibrary.readonly',
             ]
         );
         $client->setRedirectUri(config("app.url")."/connect.php");
@@ -447,25 +376,24 @@ class Helper
     } // getClient
 
     public function getPicture($filename, $userId) {
-        $dirPictures = $this->getUserDir($userId);
-        if (file_exists($dirPictures."/".$filename) && !empty($filename)) {
-            $content = file_get_contents($dirPictures."/".$filename);
-        } else {
-            $content = file_get_contents(base_path("/public/screenshot.jpg"));
+        $baseDir = realpath($this->getUserDir($userId));
+        $path = empty($filename) ? false : realpath($baseDir . '/' . $filename);
+        // Refuse tout chemin qui sortirait du dossier photos de l'utilisateur
+        if ($path === false || !is_file($path) || filesize($path) <= 1024
+            || !str_starts_with($path, $baseDir . DIRECTORY_SEPARATOR)) {
+            $path = base_path('public/screenshot.jpg');
         }
-        header('Content-type:image/jpeg');
-        if (stripos($filename,".png")) {
-            header('Content-type:image/png');
-        }
-        if (stripos($filename,".mp4")) {
-            header('Content-type:video/mp4');
-        }
-        return $content;
+        return response()->file($path);
     }
 
     public function updateUserToken($userId, $accessToken) {
         $user = User::find($userId);
         if (!isset($accessToken["error"])) {
+            // Google ne renvoie pas toujours de refresh_token : on garde l'ancien
+            $oldToken = json_decode(stripslashes((string) $user->google_access_token_json), true);
+            if (empty($accessToken["refresh_token"]) && !empty($oldToken["refresh_token"])) {
+                $accessToken["refresh_token"] = $oldToken["refresh_token"];
+            }
             $user->provider_name ='google';
             $user->google_access_token_json = json_encode($accessToken);
             $user->save();

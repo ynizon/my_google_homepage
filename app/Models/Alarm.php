@@ -18,6 +18,17 @@ class Alarm extends Model
         "France Info" => "http://direct.franceinfo.fr/live/franceinfo-midfi.mp3",
         "France Inter" => "http://direct.franceinter.fr/live/franceinter-midfi.mp3",
         ];
+    /**
+     * Flux que le lecteur accepte de relayer et qu'une alarme peut utiliser.
+     */
+    public static function allowedSounds(): array
+    {
+        return array_merge(array_values(self::RADIOS), [
+            // Radio par defaut du reveil (resources/views/clock.blade.php)
+            "http://icecast.rtl.fr/rtl-1-44-128?listen=webCwsBCggNCQgLDQUGBAcGBg",
+        ]);
+    }
+
     public function user()
     {
         return User::where("id","=",$this->user_id)->firstOrFail();

@@ -34,6 +34,7 @@ require __DIR__.'/auth.php';
 
 Route::get('/', 'Controller@root');
 Route::get('/main', 'Controller@main');
+Route::post('/fb', 'Controller@fb');
 Route::get('/connect.php', 'Controller@connect');
 Route::get('/privacy.php', 'Controller@privacy');
 Route::get('/goGoogle', 'Controller@goGoogle');
@@ -41,8 +42,9 @@ Route::post('/changeAlbum', 'Controller@changeAlbum');
 Route::get('/refresh', 'Controller@refresh');
 Route::get('/refreshEmails', 'Controller@refreshEmails');
 Route::post('/removeAll', 'Controller@removeAll');
-Route::get('/removeAll', 'Controller@removeAll');
 Route::get('/tos.php', 'Controller@tos');
+// Utilise par la page pour savoir si le serveur repond (mode hors ligne)
+Route::get('/ping', fn () => response()->noContent()->header('Cache-Control', 'no-store'));
 Route::get('/picture', 'Controller@picture');
 Route::get('/player', 'ClockController@player');
 Route::get('/clock', 'ClockController@clock');

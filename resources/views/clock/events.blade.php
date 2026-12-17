@@ -36,9 +36,10 @@
     events = [];
     @foreach($events as $event)
         events.push({
-            event : "{{str_replace("00:00","",$event['hour'])}}, {!!  htmlspecialchars_decode($event['summary'])!!}",
-            title: "{{$event['summary']}}",
-            hour: "{{$event['hour']}}"
+            // Js::from : encode le texte pour JavaScript (un titre d'evenement ne peut pas injecter de code)
+            event : {{ Js::from(str_replace("00:00","",$event['hour']).", ".html_entity_decode($event['summary'], ENT_QUOTES)) }},
+            title: {{ Js::from($event['summary']) }},
+            hour: {{ Js::from($event['hour']) }}
         });
     @endforeach
 </script>

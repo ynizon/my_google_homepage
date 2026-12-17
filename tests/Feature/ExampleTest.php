@@ -14,6 +14,7 @@ class ExampleTest extends TestCase
     {
         $response = $this->get('/');
 
-        $response->assertStatus(200);
+        // Sans cookie de connexion, l'accueil renvoie vers /login
+        $response->assertRedirect('/login');
     }
 }
