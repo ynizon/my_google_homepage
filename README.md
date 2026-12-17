@@ -11,8 +11,7 @@ and a new pictures of your family each time you refresh.
 
 On your google cloud platform, create a new application and enable the Calendar and Gmail APIs.
 Go your authentification, then store credentials here:
-- storage/app/google-calendar/client_secret.json (Google sign-in: calendars list, Gmail counter)
-- storage/app/google-calendar/service-account-credentials.json (for events)
+- storage/app/google-calendar/client_secret.json (Google sign-in: calendars, events, Gmail counter)
 
 - Add it on your browser with this extension:
   Fast New Tab Redirect for chrome - https://chrome.google.com/webstore/detail/fast-new-tab-redirect/ohnfdmfkceojnmepofncbddpdicdjcoi
@@ -31,7 +30,7 @@ To import an album: on photos.google.com, open it, menu ⋮ > "Download all", th
 Offline: the browser keeps a copy of the last page (menu, events, picture) and shows it when the site is unavailable
 (service worker `public/sw.js`, HTTPS only).
 
-Events API can have a service account, so you need to add the client_email of your service account file on your calendar.
+Events are read with your own Google sign-in (calendar.readonly) from all your calendars: no service account to share them with.
 Gmail readonly is require to get a counter of unread email.
 
 ## Docker

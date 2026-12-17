@@ -11,7 +11,6 @@ use Illuminate\Routing\Controller as BaseController;
 use Google\Auth\OAuth2;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Session;
-use Spatie\GoogleCalendar\Event;
 
 use Illuminate\Support\Facades\Cookie;
 use Google_Service_Calendar;
@@ -165,123 +164,69 @@ class Helper
         return User::where("email",$authEmail)->where("password",$authPassword)->first();
     }
 
+    public const EVENTS_DAYS = 31;
+    private const DAYS_FR = ['Mon' => 'Lundi', 'Tue' => 'Mardi', 'Wed' => 'Mercredi', 'Thu' => 'Jeudi',
+        'Fri' => 'Vendredi', 'Sat' => 'Samedi', 'Sun' => 'Dimanche'];
+
+    /**
+     * Evenements a venir de tous les calendriers de l'utilisateur, lus avec SA connexion Google
+     * (droit calendar.readonly) : plus besoin de partager chaque calendrier avec un compte de service.
+     * Un calendrier illisible n'empeche pas d'afficher les autres.
+     */
     public function getEvents($userId) {
-        //Liste des evenements
         $user = User::find($userId);
         $events = [];
         try {
-			$client = $this->getUserClient($userId);
-			$calendar = new Google_Service_Calendar($client);
-			$calendars = $calendar->calendarList->listCalendarList();
-        }catch(\Exception $e){
+            $client = $this->getUserClient($userId);
+            $service = new Google_Service_Calendar($client);
+            $calendars = $service->calendarList->listCalendarList()->getItems();
+        } catch (\Exception $e) {
             // Jeton Google expire / revoque : il faut refaire la connexion Google
             report($e);
             $events[] = ["error"=>true,"frequency"=>"","day"=>"","css"=>"color:red;","date"=>date("Y-m-d"),"hour"=>"23:59",
                 "summary"=>"Connexion Google expirée pour ".$user->email." :", "link"=>["url"=>"/goGoogle","label"=>"se reconnecter"]];
             return $events;
         }
-        try {
-			
-			foreach ($calendars as $calendar){
-				$eventsTmp = Event::get(null, null, [], $calendar->getId());
-				foreach ($eventsTmp as $item) {
-					if (!empty($item->__get("summary"))) {
-						$reccurence = '';//$item->getRecurrence();
-						$hour = '';
-						if ($item->getSortDate() !== null) {
-							$date = substr($item->getSortDate(), 0, 10);
-							$hour = substr($item->getSortDate(), 11, 5);
-						} else {
-							$date = $item->getSortDate();
-						}
 
-						$events[] = ["date" => $date, "hour" => $hour, "frequency" => $reccurence,
-							"summary" => $item->__get("summary") . " (".$calendar->getSummary().")", "css" => ""];
+        $timeZone = 'Europe/Paris';
+        $now = new \DateTime('now', new \DateTimeZone($timeZone));
+        $until = (clone $now)->modify('+' . self::EVENTS_DAYS . ' days');
 
-						/*
-						if (isset($item["recurrence"])) {
-							$reccurence = " (RECURRENT)";
-							$dateMin = $date;
-							$dateRecurence = '';
-							if (stripos($item["recurrence"][0], "WEEKLY") !== false) {
-								while ($dateMin <= $futur) {
-									$dateMin = date('Y-m-d', strtotime($dateMin . ' + 7 days'));
-									if ($dateRecurence == '' && $dateMin >= $now) {
-										$dateRecurence = $dateMin;
-										$date = $dateRecurence;
-									}
-								}
-							}
-							if (stripos($item["recurrence"][0], "MONTHLY") !== false) {
-								while ($dateMin <= $futur) {
-									$dateMin = date('Y-m-d', strtotime($dateMin . ' + 1 month'));
-									if ($dateRecurence == '' && $dateMin >= $now) {
-										$dateRecurence = $dateMin;
-										$date = $dateRecurence;
-									}
-								}
-							}
-							if (stripos($item["recurrence"][0], "YEARLY") !== false) {
-								while ($dateMin < $futur) {
-									$dateMin = date('Y-m-d', strtotime($dateMin . ' + 1 year'));
-									if ($dateRecurence == '' && $dateMin >= $now) {
-										$dateRecurence = $dateMin;
-										$date = $dateRecurence;
-									}
-								}
-							}
-						}
-						$events[] = $date . $hour . $reccurence . " - " . $item->__get("summary");
-						*/
-
-					}
-				}
-
-				$eventsTmp = $events;
-				$events = [];
-				foreach ($eventsTmp as $event) {
-					$date = $event["date"];
-					$tabDate = explode('-', $date);
-					if (count($tabDate) > 2) {
-						$timestamp = mktime(0, 0, 0, $tabDate[1], $tabDate[2], $tabDate[0]);
-						$jour = date('D', $timestamp);
-						switch ($jour) {
-							case 'Mon':
-								$jour = 'Lundi';
-								break;
-							case 'Tue':
-								$jour = 'Mardi';
-								break;
-							case 'Wed':
-								$jour = 'Mercredi';
-								break;
-							case 'Thu':
-								$jour = 'Jeudi';
-								break;
-							case 'Fri':
-								$jour = 'Vendredi';
-								break;
-							case 'Sat':
-								$jour = 'Samedi';
-								break;
-							case 'Sun':
-								$jour = 'Dimanche';
-								break;
-						}
-
-						$event["day"] = $jour;
-
-						$events[] = $event;
-					}
-				}
+        foreach ($calendars as $calendar) {
+            try {
+                $items = $service->events->listEvents($calendar->getId(), [
+                    'timeMin' => $now->format(\DateTime::RFC3339),
+                    'timeMax' => $until->format(\DateTime::RFC3339),
+                    'singleEvents' => true,       // les evenements recurrents arrivent deja dates
+                    'orderBy' => 'startTime',
+                    'maxResults' => 250,
+                    'timeZone' => $timeZone,
+                ])->getItems();
+            } catch (\Exception $e) {
+                report($e);
+                $events[] = ["error"=>true,"frequency"=>"","day"=>"","css"=>"color:red;","date"=>date("Y-m-d"),"hour"=>"23:59",
+                    "summary"=>"Calendrier illisible : ".$calendar->getSummary()];
+                continue;
             }
-        }catch(\Exception $e){
-            report($e);
-            $events[] = ["error"=>true,"frequency"=>"","day"=>"","css"=>"","date"=>date("Y-m-d"),"hour"=>"23:59","summary"=>"Le calendrier de ".$user->email." email n'a pas autorisé l'accès à homepage-v2@chrome-frame-692.iam.gserviceaccount.com"];
+
+            foreach ($items as $item) {
+                if (empty($item->getSummary())) {
+                    continue;
+                }
+                $start = $item->getStart();
+                // Evenement avec heure (dateTime, ex. 2026-12-17T10:00:00+01:00) ou sur la journee (date)
+                $startValue = $start->getDateTime() ?: $start->getDate();
+                $date = substr($startValue, 0, 10);
+                $hour = $start->getDateTime() ? substr($startValue, 11, 5) : '';
+                $timestamp = strtotime($date);
+
+                $events[] = ["date" => $date, "hour" => $hour, "frequency" => "",
+                    "day" => self::DAYS_FR[date('D', $timestamp)] ?? '',
+                    "summary" => $item->getSummary() . " (" . $calendar->getSummary() . ")", "css" => ""];
+            }
         }
-		
-		
-		$this->sortEvents($events);
+
+        $this->sortEvents($events);
         return $events;
     }
 

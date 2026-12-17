@@ -10,7 +10,6 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller as BaseController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Session;
-use Spatie\GoogleCalendar\Event;
 
 use Illuminate\Support\Facades\Cookie;
 use App\Helpers\Helper;
