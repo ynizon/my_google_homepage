@@ -12,7 +12,7 @@ class TrustProxies extends Middleware
      *
      * @var array<int, string>|string|null
      */
-    protected $proxies;
+    protected $proxies = '*'; // In Docker, behind the reverse proxy of the NAS (Apache, HTTPS): trust its X-Forwarded-* headers
 
     /**
      * The headers that should be used to detect proxies.
